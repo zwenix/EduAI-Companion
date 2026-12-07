@@ -29,8 +29,9 @@ import {
 // Flash (secondary) → Nemotron 3.5 Lightning (last). Gemini is deliberately
 // absent — it is the TERTIARY engine and is always tried before this helper.
 // Endpoints and slugs come from the frozen registry in `src/lib/aiModels.ts`.
-const NIM_PROVIDERS: { name: string; url: string; key: () => string; models: string[] }[] =
+const NIM_PROVIDERS: NimProviderRef[] =
   REASONING_CHAIN.filter((id) => id !== 'gemini').map((id) => ({
+    id,
     name: AI_PROVIDER_LABELS[id as keyof typeof AI_PROVIDER_LABELS] ?? id,
     url: `${NVIDIA_BASE_URL}/chat/completions`,
     key: () => AI_SECRETS.NVIDIA_API_KEY,
@@ -45,6 +46,7 @@ const NIM_PROVIDERS_AFTER_GEMINI = (() => {
   const ordered = [...chain.slice(geminiAt + 1), ...chain.slice(0, geminiAt)]
     .filter((id) => id !== 'gemini');
   return ordered.map((id) => ({
+    id,
     name: AI_PROVIDER_LABELS[id as keyof typeof AI_PROVIDER_LABELS] ?? id,
     url: `${NVIDIA_BASE_URL}/chat/completions`,
     key: () => AI_SECRETS.NVIDIA_API_KEY,
@@ -54,13 +56,64 @@ const NIM_PROVIDERS_AFTER_GEMINI = (() => {
 
 /**
  * Call one NVIDIA NIM engine. Returns the raw text, or throws.
+ *
+ * TRANSPORT (fixed 24 Nov 2026): in the web/PWA build every NIM call goes
+ * through the BACKEND (`/api/ai/:provider`), never straight from the browser.
+ *
+ *   `integrate.api.nvidia.com` does not send `Access-Control-Allow-Origin`.
+ *   A page's request therefore completes upstream (HTTP 200) and is then
+ *   DISCARDED by the browser:
+ *     Cross-Origin Request Blocked: … CORS header 'Access-Control-Allow-Origin'
+ *     missing. Status code: 200.
+ *   That is why the alternative-engine rescue reported "Network Error" for
+ *   every Nemotron/DeepSeek engine although the engines were healthy — and why
+ *   one transient Gemini 403 took the entire generation down.
+ *
+ * Only the native APK (no Node backend; Capacitor answers /api/* with HTML)
+ * calls NIM directly, which is fine there because a WebView is not governed by
+ * the page's CORS policy. That is also why generation worked on the APK and
+ * failed on the deployed web app.
  */
+type NimProviderRef = {
+  name: string;
+  url: string;
+  key: () => string;
+  models: string[];
+  /** Frozen registry id (e.g. `nvidia-nemotron-ultra`) for the backend route. */
+  id?: string;
+};
+
+const nimProviderIdFor = (provider: NimProviderRef, model: string): string => {
+  if (provider.id) return provider.id;
+  const entry = Object.entries(NVIDIA_MODELS).find(([, slug]) => slug === model);
+  return entry ? entry[0] : 'nvidia-deepseek';
+};
+
 const callNimProvider = async (
-  provider: { url: string; key: () => string },
+  provider: NimProviderRef,
   model: string,
   systemPrompt: string,
   userPrompt: string,
 ): Promise<string> => {
+  // Web / PWA: same-origin backend proxy — no CORS negotiation at all.
+  if (typeof window !== 'undefined' && !isNativeApp()) {
+    const res = await axios.post(
+      `/api/ai/${nimProviderIdFor(provider, model)}`,
+      {
+        model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: 0.7,
+        max_tokens: 8192,
+      },
+      { timeout: 90_000 },
+    );
+    const msg = res.data?.choices?.[0]?.message || {};
+    return msg.content || msg.reasoning_content || '';
+  }
+
   const apiKey = (provider.key() || '').trim();
   if (!apiKey) throw new Error(`NVIDIA_API_KEY is not configured for ${model}.`);
   const resp = await axios.post(
@@ -91,7 +144,7 @@ const callNimProvider = async (
 const callLastResortLLM = async (
   systemPrompt: string,
   userPrompt: string,
-  providers: { name: string; url: string; key: () => string; models: string[] }[] = NIM_PROVIDERS,
+  providers: NimProviderRef[] = NIM_PROVIDERS,
 ): Promise<string> => {
   let lastErr: any = null;
   for (const provider of providers) {
@@ -933,17 +986,28 @@ export const runNvidiaVisionScan = async (
     ...items.map((url) => ({ type: 'image_url', image_url: { url } })),
   ];
 
+  const payload = {
+    model: NVIDIA_MODELS[provider],
+    messages: [{ role: 'user', content: parts }],
+    max_tokens: 8192,
+    temperature: 0.2,
+  };
+
+  // Web / PWA: same-origin backend proxy. `integrate.api.nvidia.com` sends no
+  // CORS header, so a direct browser call returns 200 and is then discarded —
+  // which silently broke every NIM vision fallback on the deployed web app.
+  if (typeof window !== 'undefined' && !isNativeApp()) {
+    const res = await axios.post(`/api/ai/${provider}`, payload, { timeout: 90_000 });
+    const msg = res.data?.choices?.[0]?.message || {};
+    return { extractedText: msg.content || msg.reasoning_content || '' };
+  }
+
   const apiKey = (AI_SECRETS.NVIDIA_API_KEY || '').trim();
   if (!apiKey) throw new Error('NVIDIA_API_KEY is not configured for the vision engine.');
 
   const resp = await axios.post(
     `${NVIDIA_BASE_URL}/chat/completions`,
-    {
-      model: NVIDIA_MODELS[provider],
-      messages: [{ role: 'user', content: parts }],
-      max_tokens: 8192,
-      temperature: 0.2,
-    },
+    payload,
     {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       timeout: 90000,

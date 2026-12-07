@@ -19,9 +19,33 @@ specified below.
 | --- | --- | --- |
 | `nvidia-nemotron-ultra` | `nvidia/nemotron-ultra-550b-a55b` (Nemotron 3 Ultra 550B-A55B) — **PRIMARY reasoning engine** for lesson plans, assessments and learner diagnosis | FREE NVIDIA NIM endpoint `https://integrate.api.nvidia.com/v1`, key `NVIDIA_API_KEY` |
 | `nvidia-deepseek` | `nvidia/deepseek-v4.1-flash` — **SECONDARY** engine | FREE NVIDIA NIM endpoint `https://integrate.api.nvidia.com/v1`, key `NVIDIA_API_KEY` |
-| `gemini` | `gemini-3.8-flash` (latest GA; reasoning chain `gemini-3.7-flash` → `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-2.5-flash` only when 3.8 is unavailable) — **TERTIARY** engine | Google Gemini API |
+| `gemini` | `gemini-3.8-flash` (latest GA; reasoning chain `gemini-3.7-flash` → `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` only when 3.8 is unavailable; `gemini-2.5-flash` was REMOVED 24 Nov 2026 — Google answers it "no longer available to new users", successor is `gemini-3.5-flash-lite`) — **TERTIARY** engine | Google Gemini API |
 | `nvidia-nemotron-lightning` | `nvidia/nemotron-3.5-lightning-30b-a3b` — **last** engine in the reasoning chain | FREE NVIDIA NIM endpoint `https://integrate.api.nvidia.com/v1`, key `NVIDIA_API_KEY` |
 | `nvidia-nemotron-nano` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | FREE NVIDIA NIM endpoint `https://integrate.api.nvidia.com/v1`, key `NVIDIA_API_KEY` |
+
+### NIM transport: the backend is mandatory on web (24 Nov 2026)
+
+`integrate.api.nvidia.com` sends **no `Access-Control-Allow-Origin` header**. A
+browser call therefore *succeeds upstream and is then thrown away*:
+
+```
+Cross-Origin Request Blocked: … (Reason: CORS header 'Access-Control-Allow-Origin' missing).
+Status code: 200.
+```
+
+Consequence, observed live: a transient Gemini `403` took the whole generation
+down with *"AI generation failed on every engine … Alternative-engine rescue
+also failed: Network Error"* even though all three NIM engines were healthy.
+
+Rules:
+* **Web / PWA builds must reach NIM through the same-origin backend**
+  (`/api/ai/:provider`). `callNimProvider()` and `runNvidiaVisionScan()` in
+  `src/services/geminiService.ts` both branch on `isNativeApp()`: the web path
+  POSTs to `/api/ai/…`, only the APK talks to NIM directly (a WebView is not
+  bound by the page's CORS policy — which is why generation kept working on the
+  APK while the deploy failed). `callMultiAi()` has always worked this way.
+* Guarded by the `never calls integrate.api.nvidia.com directly from a browser
+  build` test in `tests/generation-fallback.test.ts`.
 
 ### The reasoning fallback chain (explicit user instruction, 24 Nov 2026)
 

@@ -114,6 +114,18 @@ export const LEGACY_PROVIDER_IDS = [
 // ─── Google Gemini ──────────────────────────────────────────────────────────
 
 /** Google Gemini candidate chain — tried in this exact order. */
+/**
+ * Gemini fallback chain, newest GA first.
+ *
+ * `gemini-2.5-flash` was REMOVED (24 Nov 2026). Google now answers it with:
+ *   "This model models/gemini-2.5-flash is no longer available to new users.
+ *    Please update your code to use models/gemini-3.5-flash-lite"
+ * so it was dead weight at the END of the chain — and because it is a 404
+ * NOT_FOUND (not an auth error) it made `generateWithFallback()` report
+ * "Every reasoning engine failed" even when an earlier model had simply been
+ * unavailable. `gemini-3.5-flash-lite` (Google's own recommended successor)
+ * already precedes it, so nothing is lost by dropping it.
+ */
 export const GEMINI_MODEL_CHAIN = [
   'gemini-3.8-flash',
   'gemini-3.7-flash',
@@ -121,7 +133,6 @@ export const GEMINI_MODEL_CHAIN = [
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
 ] as const;
 
 /** The current latest GA Gemini model (tertiary reasoning engine + vision). */
