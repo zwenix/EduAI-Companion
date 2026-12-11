@@ -598,3 +598,22 @@ describe('provider chain execution', () => {
     expect(error.retryAfterSeconds).toBe(45);
   });
 });
+
+describe('image backend self-test', () => {
+  it('exposes a route that RUNS each backend instead of only listing it', () => {
+    // `/api/images/status` says whether credentials are PRESENT; a teacher whose
+    // images are placeholders needs to know whether they WORK. `/selftest`
+    // renders one tiny image per backend and returns the upstream verdict
+    // verbatim, without ever echoing a key.
+    const server = read('server.ts');
+    expect(server).toContain('app.get("/api/images/selftest"');
+    expect(server).toContain('generateCloudflareFlux({ prompt: probePrompt');
+    expect(server).toContain('generateHuggingFaceFlux({ prompt: probePrompt');
+    // Diagnoses the three ways a hand-made token fails, rather than "502".
+    expect(server).toContain("the 'Workers AI' template");
+    expect(server).toMatch(/32-character account id/);
+    expect(server).toMatch(/REDEPLOY/);
+    // Must never leak a credential.
+    expect(server).not.toMatch(/res\.json\(\{[^}]*credentials\.token/);
+  });
+});

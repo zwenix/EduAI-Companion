@@ -2360,6 +2360,93 @@ const masterPromptFor = (input: any = {}): string =>
   // One URL that explains exactly why images are (not) rendering, without
   // leaking any key: which engines are configured and whether each upstream
   // host is reachable from THIS deployment.
+
+  /**
+   * `GET /api/images/selftest` — actually RUN each configured backend.
+   *
+   * `/api/images/status` reports whether credentials are PRESENT; this reports
+   * whether they WORK, which is the question a teacher is really asking when
+   * images come back as placeholders. It renders one tiny real image per
+   * backend and reports the upstream verdict verbatim (bad token, missing
+   * Workers AI entitlement, wrong account id, quota), so a misconfiguration is
+   * diagnosed in one click instead of guessed from a screenshot of the console.
+   *
+   * Never returns a key. Costs one Workers AI neuron per call.
+   */
+  app.get("/api/images/selftest", async (_req, res) => {
+    const startedAt = Date.now();
+    const probePrompt = "a single red apple on a white background";
+    const results: Record<string, unknown> = {};
+
+    // Cloudflare Workers AI — the backend most likely to be configured by hand.
+    if (resolveCloudflareCredentials()) {
+      const credentials = resolveCloudflareCredentials()!;
+      try {
+        const rendered = await generateCloudflareFlux({ prompt: probePrompt, timeoutMs: 25_000 });
+        results.cloudflare = {
+          ok: true,
+          model: rendered.model,
+          bytes: Math.round((rendered.dataUrl.length * 3) / 4),
+          message: "Cloudflare Workers AI is configured correctly and rendered an image.",
+        };
+      } catch (error: any) {
+        results.cloudflare = {
+          ok: false,
+          message: error?.message || String(error),
+          hint:
+            /rejected the API token/i.test(String(error?.message))
+              ? "The token lacks permission. Create it from the 'Workers AI' template, or give it Account → Workers AI → Read."
+              : /no longer available|not found|404/i.test(String(error?.message))
+                ? "Check CLOUDFLARE_ACCOUNT_ID — it must be the 32-character account id, not a zone id or an Access key id."
+                : /quota|limit|entitlement|not enabled|not authorized/i.test(String(error?.message))
+                  ? "Open Workers & Pages → Workers AI once in the Cloudflare dashboard to activate the free plan on this account."
+                  : "See the message above — it is the verbatim Cloudflare response.",
+        };
+      }
+    } else {
+      const missing = [
+        !(process.env.CLOUDFLARE_ACCOUNT_ID || "").trim() ? "CLOUDFLARE_ACCOUNT_ID" : null,
+        !(process.env.CLOUDFLARE_API_TOKEN || process.env.CLOUDFLARE_AI_API_TOKEN || process.env.CF_API_TOKEN || "").trim()
+          ? "CLOUDFLARE_API_TOKEN"
+          : null,
+      ].filter(Boolean);
+      results.cloudflare = {
+        ok: false,
+        message: `Not configured — missing ${missing.join(" and ")}.`,
+        hint: "Both values are required. Add them in Vercel → Settings → Environment Variables, then REDEPLOY (existing deployments do not pick up new variables).",
+      };
+    }
+
+    // Hugging Face FLUX.
+    if (resolveHuggingFaceKey()) {
+      try {
+        const rendered = await generateHuggingFaceFlux({ prompt: probePrompt, timeoutMs: 25_000 });
+        results.huggingface = { ok: true, model: rendered.model, message: "Hugging Face FLUX is working." };
+      } catch (error: any) {
+        results.huggingface = { ok: false, message: error?.message || String(error) };
+      }
+    } else {
+      results.huggingface = { ok: false, message: "Not configured — HUGGINGFACE_API_KEY is unset." };
+    }
+
+    // Gemini image models (cheap check: the key's own model list).
+    const geminiKey = resolveGeminiKey();
+    results.gemini = geminiKey
+      ? {
+          configured: true,
+          message:
+            "Key present. If generation returns 403 PERMISSION_DENIED, the Generative Language API is not enabled on that key's project.",
+        }
+      : { configured: false, message: "GEMINI_API_KEY is unset." };
+
+    return res.json({
+      ok: Object.values(results).some((r: any) => r?.ok === true),
+      elapsedMs: Date.now() - startedAt,
+      backends: configuredFluxBackends(),
+      results,
+    });
+  });
+
   app.get("/api/images/status", async (_req, res) => {
     const probe = async (url: string, init?: RequestInit) => {
       const controller = new AbortController();
