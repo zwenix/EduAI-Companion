@@ -15,6 +15,9 @@ import { buildAdminLabPrompts, buildVisualLabPrompts } from '../lib/prompts/lab-
 import { buildClassicEducationalPrompts } from '../lib/prompts/classic-templates';
 import { resolveContentDesignStyle, resolveIllustrationStyle } from '../lib/contentStyle';
 
+// Mirrors GEMINI_MODEL_CHAIN in src/lib/aiModels.ts. `gemini-2.5-flash` was
+// removed on 24 Nov 2026 — Google answers it with "no longer available to new
+// users" (404 NOT_FOUND); `gemini-3.5-flash-lite` is its recommended successor.
 const GEMINI_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.7-flash',
@@ -22,7 +25,6 @@ const GEMINI_MODELS = [
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
 ];
 
 let _client: GoogleGenAI | null = null;
@@ -67,7 +69,7 @@ const JSON_EDUCATIONAL_HINT = `\nReturn a valid JSON object with the following k
 /**
  * System + user prompt for the `generate-caps` action, shared by the on-device
  * Gemini engine here and the alternative-engine rescue in `geminiService`
- * (Qwen 3.8 Max / Nemotron) so both ask for the identical JSON envelope.
+ * (Nemotron 3 Ultra / DeepSeek) so both ask for the identical JSON envelope.
  */
 export const buildCapsGenerationPrompts = (input: any): { system: string; user: string } => {
   const isLessonPlan = ['Lesson Plan', 'Weekly Lesson Plan', 'Unit Plan', 'lesson-plan'].includes(input.contentType);

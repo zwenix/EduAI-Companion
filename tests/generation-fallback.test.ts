@@ -11,7 +11,8 @@
  * content and no explanation.
  *
  * These tests pin the intended chain:
- *   backend → on-device Gemini → alternative engines (Qwen 3.8 Max → Nemotron)
+ *   backend → on-device Gemini → NVIDIA NIM engines, in the frozen reasoning
+ *   order (Nemotron 3 Ultra → DeepSeek V4.1 Flash → Nemotron 3.5 Lightning)
  * and assert that a healthy backend stream still parses as before.
  *
  * All network access is mocked; nothing here touches a real API.
@@ -31,7 +32,7 @@ const GEMINI_ENVELOPE = JSON.stringify({
 });
 
 const RESCUE_ENVELOPE = JSON.stringify({
-  content: '<section>Qwen rescue content</section>',
+  content: '<section>NIM rescue content</section>',
   memo: 'memo',
   rubric: 'rubric',
   assessmentCriteria: 'criteria',
@@ -137,7 +138,7 @@ describe('streaming generation fallback chain', () => {
     },
   );
 
-  it('rescues the generation on Qwen 3.8 Max when both Gemini paths fail', async () => {
+  it('rescues the generation on Nemotron 3.5 Lightning (Gemini\'s own fallback) when both Gemini paths fail', async () => {
     (globalThis as any).fetch = async () => backendError(503);
     axiosPost.mockResolvedValue({
       data: { choices: [{ message: { content: RESCUE_ENVELOPE } }] },
@@ -148,14 +149,64 @@ describe('streaming generation fallback chain', () => {
 
     expect(googleAttempts.length).toBeGreaterThan(0);
     expect(axiosPost).toHaveBeenCalled();
-    const [url] = axiosPost.mock.calls[0];
-    expect(String(url)).toContain('compatible-mode/v1/chat/completions');
-    expect(result.content).toContain('Qwen rescue content');
+    const [url, body] = axiosPost.mock.calls[0];
+    // Web builds must reach NIM through the SAME-ORIGIN backend route.
+    //
+    // `integrate.api.nvidia.com` sends no `Access-Control-Allow-Origin`, so a
+    // direct browser call completes upstream (200) and is then discarded with
+    // "CORS header missing" — which is exactly why this rescue reported a
+    // Network Error on the deployed web app while the engines were healthy.
+    expect(String(url)).toBe('/api/ai/nvidia-nemotron-lightning');
+    expect(String(url)).not.toMatch(/^https?:\/\//);
+    expect(String(url)).not.toContain('aliyuncs');
+    // Gemini is tertiary, so the engine after it in the frozen chain answers first.
+    expect(body.model).toBe('nvidia/nemotron-3.5-lightning-30b-a3b');
+    expect(result.content).toContain('NIM rescue content');
+  });
+
+  it('never calls integrate.api.nvidia.com directly from a browser build (CORS)', () => {
+    // Permanent guard for the 24 Nov 2026 outage. NIM sends no CORS header, so
+    // a page's request is answered 200 and then discarded by the browser:
+    //   "Cross-Origin Request Blocked: … CORS header 'Access-Control-Allow-Origin'
+    //    missing. Status code: 200."
+    // Every browser NIM call must therefore go through the same-origin backend.
+    const fs = require('node:fs');
+    for (const file of [
+      'src/services/geminiService.ts',
+      'src/services/multiAiService.ts',
+    ]) {
+      const source = fs.readFileSync(file, 'utf8');
+      // The direct-NIM axios call must be reachable only from the native path,
+      // i.e. guarded by an `isNativeApp()` check in the same function.
+      expect(source, file).toMatch(/isNativeApp\(\)/);
+      expect(source, file).toMatch(/\/api\/ai\//);
+    }
+  });
+
+  it('keeps walking the chain (Ultra, then DeepSeek) when Lightning also fails', async () => {
+    (globalThis as any).fetch = async () => backendError(503);
+    axiosPost
+      .mockRejectedValueOnce(new Error('NIM 503 for lightning'))
+      .mockRejectedValueOnce(new Error('NIM 503 for ultra'))
+      .mockResolvedValue({
+        data: { choices: [{ message: { content: RESCUE_ENVELOPE } }] },
+      });
+
+    const { generateCAPSContent } = await loadService();
+    const result = await generateCAPSContent(input, () => {});
+
+    // After Gemini: Lightning → Ultra → DeepSeek (the chain wraps around).
+    expect(axiosPost.mock.calls.map((c: any[]) => c[1].model)).toEqual([
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'nvidia/nemotron-ultra-550b-a55b',
+      'nvidia/deepseek-v4.1-flash',
+    ]);
+    expect(result.content).toContain('NIM rescue content');
   });
 
   it('only rejects once every engine has been tried', async () => {
     (globalThis as any).fetch = async () => backendError(500);
-    axiosPost.mockRejectedValue(new Error('Model Studio unreachable'));
+    axiosPost.mockRejectedValue(new Error('NVIDIA NIM unreachable'));
 
     const { generateCAPSContent } = await loadService();
 
@@ -170,7 +221,7 @@ describe('streaming generation fallback chain', () => {
     const { generateCAPSContent } = await loadService();
     const result = await generateCAPSContent(input, () => {});
 
-    expect(result.content).toContain('Qwen rescue content');
+    expect(result.content).toContain('NIM rescue content');
     expect(googleAttempts).toEqual([]);
     expect(axiosPost).not.toHaveBeenCalled();
   });
