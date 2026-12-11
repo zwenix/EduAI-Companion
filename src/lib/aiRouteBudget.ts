@@ -65,6 +65,21 @@ export const AI_ROUTE_PROBE_TIMEOUT_MS = 9_000;
 export const AI_ROUTE_PROBE_MAX_TOKENS = 64;
 
 /**
+ * Floor for a probe attempt.
+ *
+ * `AI_ROUTE_PROBE_TIMEOUT_MS` is the *ideal* probe budget. But the probe also
+ * has to fit inside what is left of the route budget — the old code asked for
+ * `min(9s, spendable)`, and for a second engine (Ultra, after DeepSeek) that
+ * spendable window can already be nearly empty. The result was `503
+ * "<engine> did not answer within the time budget"` for healthy engines.
+ *
+ * A short probe of a few tokens is worthless below this floor, so when the
+ * window is this small we report it as a budget problem instead of blaming the
+ * model — see `budget_exhausted` below.
+ */
+export const AI_ROUTE_PROBE_MIN_MS = 5_000;
+
+/**
  * Minimum free time before it is worth trying the sibling engine at all.
  * Below this the request would be better off going straight to Gemini.
  */
@@ -109,6 +124,15 @@ export class AiRouteBudget {
   /** Time left in the total budget (reserve included). */
   remainingMs(): number {
     return Math.max(0, this.budgetMs - this.elapsedMs());
+  }
+
+  /**
+   * Time a latency PROBE may use: its own short cap, but never more than what
+   * is actually left (otherwise the platform kills the function mid-request and
+   * the client sees a meaningless 503/504 for a healthy model).
+   */
+  probeTimeoutMs(capMs: number): number {
+    return Math.max(0, Math.min(capMs, this.remainingMs()));
   }
 
   /**

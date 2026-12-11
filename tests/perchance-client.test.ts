@@ -162,7 +162,58 @@ describe('generatePerchanceImageClient', () => {
       // The frame LOADS (so it was not refused) but the plugin never answers.
       void src;
     });
-    await expect(generatePerchanceImageClient('a cat', 1024, 1024, 1, 60)).rejects.toThrow(/timed out/);
+    // The frame loaded (so it was frameable) and the generator never replied —
+    // reported as an anti-bot/challenge block, which is what it is in practice.
+    await expect(generatePerchanceImageClient('a cat', 1024, 1024, 1, 60)).rejects.toThrow(
+      /never replied|timed out/i,
+    );
+    // The frame loaded (so it was frameable) and the generator never replied —
+    // reported as an anti-bot/challenge block, which is what it is in practice.
+    await expect(generatePerchanceImageClient('a cat', 1024, 1024, 1, 60)).rejects.toThrow(
+      /never replied|timed out/i,
+    );
+  });
+
+  it('fails fast when the frame is REFUSED, instead of stalling for the full timeout', async () => {
+    // Production evidence 24 Nov 2026: perchance.org answers the API page with
+    // `X-Frame-Options: SAMEORIGIN`, so the browser refuses the frame, no
+    // script runs and no postMessage ever arrives. Without a refusal guard each
+    // illustration waited the full 60s before falling through.
+    //
+    // The fake browser fires `load` for every API frame, so build one here that
+    // behaves like a refused frame: it is appended and then stays silent.
+    const handlers: Handler[] = [];
+    const silentFrames: any[] = [];
+    const silentDocument = {
+      body: {
+        appendChild: (frame: any) => silentFrames.push(frame), // never loads
+      },
+      createElement: () => ({
+        style: {} as any,
+        attrs: {} as Record<string, string>,
+        setAttribute(k: string, v: string) { this.attrs[k] = v; },
+        remove: vi.fn(),
+      }),
+    };
+    const silentWindow = {
+      addEventListener: (_: string, h: Handler) => handlers.push(h),
+      removeEventListener: (_: string, h: Handler) => {
+        const i = handlers.indexOf(h);
+        if (i >= 0) handlers.splice(i, 1);
+      },
+    };
+    vi.stubGlobal('document', silentDocument);
+    vi.stubGlobal('window', silentWindow);
+
+    // The refusal guard is `min(FRAME_LOAD_DEADLINE_MS, timeoutMs)`, so a short
+    // generation timeout exercises exactly the same path a 60s one would.
+    const startedAt = Date.now();
+    await expect(
+      generatePerchanceImageClient('a refused giraffe', 512, 512, 1, 900),
+    ).rejects.toThrow(/X-Frame-Options|refused/i);
+    // Warm-up cap (2.5s) + the 900ms frame deadline, nowhere near 60s.
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+    expect(silentFrames.length).toBeGreaterThan(0);
   });
 
   it('fails fast when the frame is REFUSED, instead of stalling for the full timeout', async () => {

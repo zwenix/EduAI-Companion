@@ -394,6 +394,7 @@ const generateOnce = async (
         // frameable page fires `load` well inside FRAME_LOAD_DEADLINE_MS, and a
         // refused one never does. Failing here keeps one broken engine from
         // costing a document 60 seconds per illustration.
+        let frameLoaded = false;
         const frameLoadDeadline = setTimeout(() => {
           finish(
             new Error(
@@ -404,11 +405,24 @@ const generateOnce = async (
 
         const onFrameLoad = () => {
           // Loaded: stop the refusal guard, keep waiting for postMessage.
+          frameLoaded = true;
           clearTimeout(frameLoadDeadline);
         };
 
         const timeoutId = setTimeout(() => {
-          finish(new Error('Perchance image generation timed out'));
+          finish(
+            new Error(
+              frameLoaded
+                ? // The page DID load, so it was frameable — the generator inside
+                  // it never replied. In practice that is Perchance's anti-bot
+                  // / Cloudflare challenge (the plugin never reaches a usable
+                  // state), which no amount of retrying from another origin can
+                  // fix. Naming it saves the next reader a week.
+                  'Perchance loaded but its generator never replied (likely a Cloudflare ' +
+                    'challenge or an anti-bot gate). Generation fell back to another engine.'
+                : 'Perchance image generation timed out',
+            ),
+          );
         }, timeoutMs);
 
         window.addEventListener('message', onMessage);

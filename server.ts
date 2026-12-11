@@ -22,6 +22,7 @@ import {
   AI_ROUTE_GEMINI_RESERVE_MS,
   AI_ROUTE_MIN_ATTEMPT_MS,
   AI_ROUTE_PROBE_MAX_TOKENS,
+  AI_ROUTE_PROBE_MIN_MS,
   AI_ROUTE_PROBE_TIMEOUT_MS,
   AI_ROUTE_PROVIDER_TIMEOUT_MS,
   AiRouteBudget,
@@ -1735,7 +1736,25 @@ const masterPromptFor = (input: any = {}): string =>
         || (targetProvider === provider
           ? AI_ROUTE_PROVIDER_TIMEOUT_MS
           : AI_ROUTE_ALTERNATIVE_TIMEOUT_MS);
-      const attemptTimeoutMs = budget.attemptTimeoutMs(attemptCapMs);
+      // A probe is clamped to the REMAINING budget rather than to
+      // `remaining - Gemini reserve`: a 3-token probe does not need the reserve
+      // held aside, and subtracting it produced a near-zero window — reported
+      // to the user as "engine did not answer within the time budget" for an
+      // engine that was never really asked.
+      const attemptTimeoutMs = isProbe
+        ? budget.probeTimeoutMs(AI_ROUTE_PROBE_TIMEOUT_MS)
+        : budget.attemptTimeoutMs(attemptCapMs);
+
+      if (isProbe && attemptTimeoutMs < AI_ROUTE_PROBE_MIN_MS) {
+        // Name the real cause: the route ran out of time, not the model.
+        throw Object.assign(
+          new Error(
+            `Not enough time left to test ${targetProvider} (${attemptTimeoutMs}ms available). ` +
+              `The previous engines used most of the request budget — retry.`,
+          ),
+          { status: 504, code: "budget_exhausted" },
+        );
+      }
       if (attemptTimeoutMs < AI_ROUTE_MIN_ATTEMPT_MS) {
         throw Object.assign(
           new Error(`Not enough route budget left to try ${targetProvider} (${attemptTimeoutMs}ms available).`),

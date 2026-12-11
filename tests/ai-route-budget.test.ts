@@ -19,6 +19,7 @@ import {
   AI_ROUTE_PROVIDER_TIMEOUT_MS,
   AI_ROUTE_ALTERNATIVE_TIMEOUT_MS,
   AI_ROUTE_PROBE_MAX_TOKENS,
+  AI_ROUTE_PROBE_MIN_MS,
   AI_ROUTE_PROBE_TIMEOUT_MS,
   AiRouteBudget,
   withDeadline,
@@ -119,5 +120,24 @@ describe('the chain always fits inside the serverless budget', () => {
     expect(
       AI_ROUTE_PROVIDER_TIMEOUT_MS + AI_ROUTE_ALTERNATIVE_TIMEOUT_MS + AI_ROUTE_GEMINI_RESERVE_MS,
     ).toBeLessThanOrEqual(AI_ROUTE_BUDGET_MS + AI_ROUTE_GEMINI_RESERVE_MS);
+  });
+});
+
+describe('latency probes are clamped to the real budget', () => {
+  it('never asks for more time than the route has left', () => {
+    // A probe that requests 9s from a route with 2s left is guaranteed to look
+    // like "the model did not answer" — the platform kills the request first.
+    let clock = 0;
+    const budget = new AiRouteBudget({ now: () => clock });
+    clock = AI_ROUTE_BUDGET_MS - 2_000;
+    expect(budget.probeTimeoutMs(AI_ROUTE_PROBE_TIMEOUT_MS)).toBe(2_000);
+    clock = 1_000;
+    expect(budget.probeTimeoutMs(AI_ROUTE_PROBE_TIMEOUT_MS)).toBe(AI_ROUTE_PROBE_TIMEOUT_MS);
+  });
+
+  it('has a floor below which a probe is not worth starting', () => {
+    // Below the floor the honest answer is "no time left", not a model fault.
+    expect(AI_ROUTE_PROBE_MIN_MS).toBeGreaterThan(0);
+    expect(AI_ROUTE_PROBE_MIN_MS).toBeLessThanOrEqual(AI_ROUTE_PROBE_TIMEOUT_MS);
   });
 });

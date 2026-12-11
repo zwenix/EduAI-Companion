@@ -10,7 +10,7 @@ import {
 import { IconSettings, IconLogout } from './LocalIcons';
 import { useAi } from '../contexts/AiContext';
 import { AI_PROVIDER_LABELS, REASONING_CHAIN } from '../lib/aiModels';
-import { describePerchanceProblem, documentImageTelemetry, perchanceStatus, retryPerchanceNow } from '../lib/documentImageEngine';
+import { describePerchanceProblem, documentImageTelemetry, perchanceStatus, retryPerchanceNow, testPerchanceEngine } from '../lib/documentImageEngine';
 import { getImageProviderOrder, normaliseImageProviderId } from '../lib/imageProviders';
 import { auth, db } from '../lib/firebase';
 import { doc, getDoc, setDoc, serverTimestamp, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
@@ -89,6 +89,11 @@ export default function Settings({
   initialSection
 }: SettingsProps) {
   const { provider, ocrProvider, ttsProvider, imageProvider, setProvider, setOcrProvider, setTtsProvider, setImageProvider } = useAi();
+  // Live result of the "Test Perchance" button (one real generation attempt).
+  const [perchanceTest, setPerchanceTest] = useState<{ state: 'idle' | 'running' | 'ok' | 'fail'; message: string }>({
+    state: 'idle',
+    message: '',
+  });
   const [notifications, setNotifications] = useState(true);
   const [emailAlerts, setEmailAlerts] = useState(true);
   // ── Advanced Mode (progressive disclosure) ─────────────────────────────
@@ -1110,6 +1115,37 @@ export default function Settings({
                                     </span>
                                   );
                                })()}
+                            </div>
+                            {/* A live test: generates one real image through
+                                Perchance in this browser, so the answer to
+                                "does Perchance work here?" comes from the
+                                engine instead of from a guess. */}
+                            <div className="pt-1 space-y-1">
+                               <button
+                                 type="button"
+                                 disabled={perchanceTest.state === 'running'}
+                                 onClick={async () => {
+                                    setPerchanceTest({ state: 'running', message: 'Generating a test image through Perchance…' });
+                                    const result = await testPerchanceEngine();
+                                    setPerchanceTest({ state: result.ok ? 'ok' : 'fail', message: result.message });
+                                 }}
+                                 className="px-2.5 py-1 rounded-full text-[9px] font-black uppercase bg-violet-500/20 text-violet-200 hover:bg-violet-500/30 disabled:opacity-50 transition-all"
+                               >
+                                 {perchanceTest.state === 'running' ? 'Testing…' : 'Test Perchance'}
+                               </button>
+                               {perchanceTest.message && (
+                                 <p
+                                   className={`text-[10px] leading-relaxed ${
+                                     perchanceTest.state === 'ok'
+                                       ? 'text-emerald-300'
+                                       : perchanceTest.state === 'fail'
+                                         ? 'text-amber-300'
+                                         : 'text-slate-400'
+                                   }`}
+                                 >
+                                    {perchanceTest.message}
+                                 </p>
+                               )}
                             </div>
                             {(() => {
                                const problem = describePerchanceProblem();

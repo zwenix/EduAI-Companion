@@ -570,6 +570,37 @@ explicit user instructions.
   * A frame refused by `X-Frame-Options` never fires `load` and never posts a
     message, so `FRAME_LOAD_DEADLINE_MS` (8 s) turns a silent refusal into a
     fast, explicit error instead of a 60 s stall per illustration.
+
+### Perchance is blocked from BOTH sides — do not promise it as a working engine
+
+Verified from the live console plus independent reports (7 Dec 2026):
+
+| Block | Detail |
+| --- | --- |
+| **Framing** | `perchance.org` answers its `perchance-ai-api` page with `X-Frame-Options: SAMEORIGIN` (`NS_ERROR_XFO_VIOLATION`). The embed host `null.perchance.org` fixes only the OUTER frame. |
+| **Inner embed** | The generator itself lives in a cross-origin subframe on `image-generation.perchance.org`, whose `frame-ancestors` allows only `*.perchance.org`. An independent 2026 implementation records `PSP-VERIFY-TIMEOUT` and concludes: *"Doi URL ngoai sang null.perchance.org chi sua duoc khung ngoai."* |
+| **Anti-bot** | The generator is ad-funded and Cloudflare/Turnstile gated. Headless browsers are rejected, and an ad access code or a real browser session is required upstream. |
+
+Consequence: `generatePerchance()` cannot produce an image in the deployed web
+app, and no further client-side change will fix it. Its honest outcomes are
+`X-Frame-Options` refusal or *"Perchance loaded but its generator never
+replied"* — both of which now fall through to a working engine within seconds
+instead of stalling.
+
+**How to actually use Perchance** (the only reliable options):
+1. **`PERCHANCE_USER_KEY` + proxy** — drive Perchance's internal API
+   server-side with a `userKey` copied from a real logged-in browsing session.
+   Needs a non-datacenter IP; Cloudflare blocks serverless/datacenter egress.
+2. **Open Perchance in a tab** — the app can hand the prompt over
+   (`perchance.org/ai-text-to-image-generator`) for the teacher to generate and
+   paste back, which needs no transport at all.
+3. **Use a keyed engine instead** — FLUX (Hugging Face / Cloudflare Workers AI),
+   Gemini Imagen or Pollinations with a key. These are reliable and free-tier.
+
+`describePerchanceProblem()` in `src/lib/documentImageEngine.ts` states this in
+plain language in Settings, and the **Test Perchance** button generates one real
+image so the status is observed rather than assumed. Never report Perchance as
+"set up" until that button says it worked.
   * Never `fetch()` `perchance.org` from any layer (client or server): bare
     HTTP is answered by a Cloudflare 403. The hidden iframe IS the transport.
   * The engine is browser-only; server-side callers that ask for `perchance`

@@ -268,3 +268,34 @@ describe('the UI explains a Perchance problem in plain language', () => {
     ).toBeNull();
   });
 });
+
+describe('the live "Test Perchance" probe', () => {
+  it('reports success with the URL and the elapsed time', async () => {
+    engines.perchance.mockResolvedValue('https://user.uploads.dev/probe.jpeg');
+    const { testPerchanceEngine } = await import('../src/lib/documentImageEngine');
+    const result = await testPerchanceEngine();
+    expect(result.ok).toBe(true);
+    expect(result.message).toMatch(/Perchance is working here/i);
+    expect(result.message).toContain('user.uploads.dev/probe.jpeg');
+  });
+
+  it('names the real failure instead of blaming the user', async () => {
+    engines.perchance.mockRejectedValue(
+      new Error('Perchance frame was refused (X-Frame-Options) — the embed host could not be loaded'),
+    );
+    const { testPerchanceEngine } = await import('../src/lib/documentImageEngine');
+    const result = await testPerchanceEngine();
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/X-Frame-Options/);
+    // The teacher is told the app still works, not left with a dead end.
+    expect(result.message).toMatch(/other engines still work/i);
+  });
+
+  it('clears a stale bench so a healthy engine is not reported dead', async () => {
+    perchanceState.benching = true;
+    engines.perchance.mockResolvedValue('https://user.uploads.dev/ok.jpeg');
+    const { testPerchanceEngine } = await import('../src/lib/documentImageEngine');
+    await testPerchanceEngine();
+    expect(perchanceState.benching).toBe(false);
+  });
+});

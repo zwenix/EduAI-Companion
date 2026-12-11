@@ -119,6 +119,42 @@ export const describePerchanceProblem = (info: PerchanceFailureInfo = perchanceF
   return error ? `Perchance error: ${error}` : null;
 };
 
+/**
+ * Generate ONE real image through Perchance, in this browser, right now.
+ *
+ * This is the answer to "is Perchance actually working here?" — asked of the
+ * engine instead of inferred from a log. It clears the bench first (a stale
+ * breaker must not make a healthy engine look dead), reports how long it took,
+ * and distinguishes a blocked frame from a slow/anti-bot-blocked generator.
+ */
+export const testPerchanceEngine = async (): Promise<{ ok: boolean; message: string }> => {
+  if (!isPerchanceRuntimeAvailable()) {
+    return { ok: false, message: 'Perchance needs a browser — it cannot run on the server.' };
+  }
+  resetPerchanceBench();
+  const startedAt = Date.now();
+  try {
+    const url = await generateImagePerchance('a simple red apple on a white table', 512, 512, {
+      saContext: false,
+      seed: 7,
+    });
+    const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+    return {
+      ok: true,
+      message: `Perchance is working here — image generated in ${seconds}s. ${
+        url.startsWith('data:') ? '(inline data URL)' : url
+      }`,
+    };
+  } catch (error: any) {
+    const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+    const reason = String(error?.message || error);
+    return {
+      ok: false,
+      message: `Perchance failed after ${seconds}s: ${reason}. The other engines still work — see the fallback chain above.`,
+    };
+  }
+};
+
 /** "Try Again" for illustrations: always hand the PRIMARY engine a fresh turn. */
 export const retryPerchanceNow = (): void => {
   resetPerchanceBench();
